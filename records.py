@@ -1,8 +1,11 @@
 from enum import Enum
+import logging
 
 
 class Record:
-    def __init__(self, parameters):
+    def __init__(self, parameters, record_id):
+        self.id = record_id
+        self.index = -1
         self.parameters = {}
         for name, value in parameters.items():
             normalized_name = name.lower().replace("%", "_")
@@ -16,16 +19,41 @@ class Record:
         self.parent = None
         self.children = []
 
+    def __str__(self):
+        return f"{self.__class__.__name__}<{self.index}>"
+
+    def __repr__(self):
+        return str(self)
+
     def get(self, name, type=str, default_value=None):
         value = self.parameters.get(name, default_value)
         return type(value) if value else value
+
+    def parse(data: str):
+        record_id = None
+        parameters = {}
+        for field in data.split("|"):
+            if field:
+                (name, value) = field.split("=", 1)
+                if name == "RECORD":
+                    record_id = int(value)
+                parameters[name] = value
+        if not record_id:
+            logging.error(data)
+        return RECORD_MAP[record_id](parameters)
+
+    def serialize(self) -> str:
+        out = f"|RECORD={self.RECORD_ID}"
+        for key, value in self.parameters.items():
+            out += f"|{key}={value}"
+        return out
 
 
 class ComponentRecord(Record):
     RECORD_ID = 1
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.library_reference = self.get("libreference")
         self.design_item_id = self.get("designitemid")
         self.description = self.get("componentdescription", str, "")
@@ -38,7 +66,7 @@ class PinRecord(Record):
     RECORD_ID = 2
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.length = self.get("pinlength", int)
@@ -59,19 +87,19 @@ class IEEESymbolRecord(Record):
     RECORD_ID = 3
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class LabelRecord(Record):
     RECORD_ID = 4
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.text = self.get("text")
         self.hidden = self.get("ishidden", str, "") == "T"
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.orientation = self.get("orientation", int, 0)
         self.justification = self.get("justification", int, 0)
         self.font_id = self.get("fontid", int)
@@ -81,14 +109,14 @@ class BezierRecord(Record):
     RECORD_ID = 5
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class PolylineRecord(Record):
     RECORD_ID = 6
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.points = []
         idx = 1
         while self.get(f"x{idx}"):
@@ -97,7 +125,7 @@ class PolylineRecord(Record):
             self.points.append([x, y])
             idx += 1
         self.width = self.get("linewidth", int, 0)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.start_shape = self.get("startlineshape", int, 0)
         self.end_shape = self.get("endlineshape", int, 0)
         self.shape_size = self.get("lineshapesize", int, 0)
@@ -108,7 +136,7 @@ class PolygonRecord(Record):
     RECORD_ID = 7
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.points = []
         idx = 1
         while self.get(f"x{idx}"):
@@ -117,15 +145,15 @@ class PolygonRecord(Record):
             self.points.append({x: x, y: y})
             idx += 1
         self.width = self.get("linewidth", int, 0)
-        self.line_color = parse_color(self.get("color"))
-        self.fill_color = parse_color(self.get("areacolor"))
+        self.line_color = Color(self.get("color", int, 0))
+        self.fill_color = Color(self.get("areacolor", int, 0))
 
 
 class EllipseRecord(Record):
     RECORD_ID = 8
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.radius_x = self.get("radius", int)
@@ -134,8 +162,8 @@ class EllipseRecord(Record):
         else:
             self.radius_y = self.radius_x
         self.width = self.get("linewidth", int, 1)
-        self.line_color = parse_color(self.get("color"))
-        self.fill_color = parse_color(self.get("areacolor"))
+        self.line_color = Color(self.get("color", int, 0))
+        self.fill_color = Color(self.get("areacolor", int, 0))
         self.transparent = self.get("issolid", str, "") != "T"
 
 
@@ -143,21 +171,21 @@ class PiechartRecord(Record):
     RECORD_ID = 9
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class RoundedRectangleRecord(Record):
     RECORD_ID = 10
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class EllipticalArcRecord(Record):
     RECORD_ID = 11
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.radius = self.get("radius", int)
@@ -165,48 +193,48 @@ class EllipticalArcRecord(Record):
         self.start_angle = float(self.get("startangle") or "0")
         self.end_angle = float(self.get("endangle") or "360")
         self.width = self.get("linewidth", int, 1)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
 
 
 class ArcRecord(Record):
     RECORD_ID = 12
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.radius = self.get("radius", int)
         self.start_angle = float(self.get("startangle") or "0")
         self.end_angle = float(self.get("endangle") or "360")
         self.width = self.get("linewidth", int, 1)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
 
 
 class LineRecord(Record):
     RECORD_ID = 13
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x1 = self.get("location_x", int)
         self.x2 = self.get("corner_x", int)
         self.y1 = self.get("corner_y", int)
         self.y2 = self.get("location_y", int)
         self.width = self.get("linewidth", int, 1)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
 
 
 class RectangleRecord(Record):
     RECORD_ID = 14
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.left = self.get("location_x", int)
         self.right = self.get("corner_x", int)
         self.top = self.get("corner_y", int)
         self.bottom = self.get("location_y", int)
-        self.line_color = parse_color(self.get("color"))
-        self.fill_color = parse_color(self.get("areacolor"))
-        self.owner_display_mode = self.get("ownerpartdisplaymode", int)
+        self.line_color = Color(self.get("color", int, 0))
+        self.fill_color = Color(self.get("areacolor", int, 0))
+        self.owner_display_mode = self.get("ownerpartdisplaymode", int, 0)
         self.transparent = (
             self.get("issolid", str, "F") != "T"
             or self.get("transparent", str, "F") == "T"
@@ -218,28 +246,28 @@ class SheetSymbolRecord(Record):
     RECORD_ID = 15
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.width = self.get("xsize", int)
         self.height = self.get("ysize", int)
-        self.fill_color = parse_color(self.get("areacolor"))
-        self.line_color = parse_color(self.get("color"))
+        self.fill_color = Color(self.get("areacolor", int, 0))
+        self.line_color = Color(self.get("color", int, 0))
 
 
 class SheetEntryRecord(Record):
     RECORD_ID = 16
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.from_top = 10 * self.get("distancefromtop", int)
         self.iotype = self.get("iotype", int)
         self.font_id = self.get("textfontid", int)
         self.side = self.get("side", int, 0)
         self.style = self.get("style", int)
-        self.color = parse_color(self.get("color"))
-        self.text_color = parse_color(self.get("textcolor"))
-        self.fill_color = parse_color(self.get("areacolor"))
+        self.color = Color(self.get("color", int, 0))
+        self.text_color = Color(self.get("textcolor", int, 0))
+        self.fill_color = Color(self.get("areacolor", int, 0))
         self.name = self.get("name")
         self.type = self.get("arrowkind")
 
@@ -248,10 +276,10 @@ class PowerPortRecord(Record):
     RECORD_ID = 17
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.show_text = self.get("shownetname", str, "") == "T"
         self.text = self.get("text", str, "")
         self.style = Style(self.get("style", int, 0))
@@ -263,15 +291,15 @@ class PortRecord(Record):
     RECORD_ID = 18
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.width = self.get("width", int)
         self.height = self.get("height", int)
-        self.border_color = parse_color(self.get("color"))
+        self.border_color = Color(self.get("color", int, 0))
         self.fill_color = parse_color(self.get("areacolor") or "16777215")
-        self.color = parse_color(self.get("textcolor"))
+        self.color = Color(self.get("textcolor", int, 0))
         self.text = self.get("name") or ""
         self.iotype = self.get("iotype", int, 0)
         self.orientation = self.get("style", int, 0) >> 2
@@ -281,11 +309,11 @@ class NoERCRecord(Record):
     RECORD_ID = 22
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.orientation = self.get("orientation", int, 0)
         self.symbol = self.get("symbol")
 
@@ -294,10 +322,10 @@ class NetLabelRecord(Record):
     RECORD_ID = 25
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.text = self.get("text", str, "")
         self.orientation = self.get("orientation", int, 0)
         self.justification = self.get("justification", int, 0)
@@ -308,7 +336,7 @@ class BusRecord(Record):
     RECORD_ID = 26
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
         self.points = []
         idx = 1
@@ -317,7 +345,7 @@ class BusRecord(Record):
             y = self.get(f"y{idx}", int)
             self.points.append({x: x, y: y})
             idx += 1
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.width = 3 * self.get("linewidth", int)
 
 
@@ -325,7 +353,7 @@ class WireRecord(Record):
     RECORD_ID = 27
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.points = []
         idx = 1
         while self.get(f"x{idx}"):
@@ -333,21 +361,21 @@ class WireRecord(Record):
             y = self.get(f"y{idx}", int)
             self.points.append({x: x, y: y})
             idx += 1
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
 
 
 class TextFrameRecord(Record):
     RECORD_ID = 28
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
         self.left = self.get("location_x", int)
         self.bottom = self.get("location_y", int)
         self.right = self.get("corner_x", int)
         self.top = self.get("corner_y", int)
-        self.border_color = parse_color(self.get("color"))
-        self.text_color = parse_color(self.get("textcolor"))
+        self.border_color = Color(self.get("color", int, 0))
+        self.text_color = Color(self.get("textcolor", int, 0))
         self.fill_color = self.get("areacolor", int, "16777215")
         self.text = self.get("text", str, "")
         self.orientation = self.get("orientation", int, 0)
@@ -363,17 +391,17 @@ class JunctionRecord(Record):
     RECORD_ID = 29
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
 
 
 class ImageRecord(Record):
     RECORD_ID = 30
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.corner_x = self.get("corner_x", int)
@@ -410,11 +438,11 @@ class SheetRecord(Record):
     ]
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
         self.grid_size = self.get("visiblegridsize", int, 10)
         self.show_grid = self.get("visiblegridon", str, "") != "F"
-        self.areacolor = parse_color(self.get("areacolor"))
+        self.areacolor = Color(self.get("areacolor", int, 0))
 
         if self.get("usecustomsheet") == "T":
             self.width = self.get("customx", int)
@@ -444,10 +472,10 @@ class SheetNameRecord(Record):
     RECORD_ID = 32
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int, 0)
         self.y = self.get("location_y", int, 0)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.text = self.get("text", str, "")
         self.font_id = self.get("fontid", int, 1)
 
@@ -456,10 +484,10 @@ class SheetFilenameRecord(Record):
     RECORD_ID = 33
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int, 0)
         self.y = self.get("location_y", int, 0)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.text = self.get("text", str, "")
         self.font_id = self.get("fontid", int, 1)
 
@@ -468,10 +496,10 @@ class DesignatorRecord(Record):
     RECORD_ID = 34
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int, 0)
         self.y = self.get("location_y", int, 0)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.hidden = self.get("ishidden", str, "") == "T"
         self.text = self.get("text", str, "")
         self.mirrored = self.get("ismirrored", str, "") == "T"
@@ -495,17 +523,17 @@ class TemplateFileRecord(Record):
     RECORD_ID = 39
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class ParameterRecord(Record):
     RECORD_ID = 41
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int, 0)
         self.y = self.get("location_y", int, 0)
-        self.color = parse_color(self.get("color"))
+        self.color = Color(self.get("color", int, 0))
         self.name = self.get("name", str, "")
         self.text = self.get("text", str, "")
         self.hidden = self.get("ishidden", str, "") == "T"
@@ -519,21 +547,21 @@ class WarningSignRecord(Record):
     RECORD_ID = 43
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class ImplementationListRecord(Record):
     RECORD_ID = 44
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class ImplementationRecord(Record):
     RECORD_ID = 45
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.iscurrent = self.get("iscurrent", str, "") == "T"
         self.description = self.get("description")
         self.modelname = self.get("modelname")
@@ -544,14 +572,14 @@ class ImplementationPinAssociationRecord(Record):
     RECORD_ID = 46
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 class ImplementationPinRecord(Record):
     RECORD_ID = 47
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
         self.pin_name = self.get("desintf")
 
 
@@ -559,7 +587,7 @@ class ImplementationParameterListRecord(Record):
     RECORD_ID = 48
 
     def __init__(self, record):
-        super().__init__(record)
+        super().__init__(record, self.RECORD_ID)
 
 
 RECORD_TYPES = [

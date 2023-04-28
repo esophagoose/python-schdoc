@@ -3,6 +3,7 @@ import olefile
 import struct
 import zlib
 import logging
+from typing import List
 
 logging.basicConfig(level=logging.INFO)
 
@@ -10,11 +11,13 @@ EXPECTED_DIRECTORIES = {"Storage", "Additional", "FileHeader"}
 
 
 class Schematic:
-    def __init__(self, path: str):
-        self.path = path
-        self.records = []
+    def __init__(self):
+        self.records: List[types.Record] = []
         self.files = {}
-        self.name = path.split("/")[-1].upper()
+        self.name = None
+        self.sheet = None
+        self.content = []
+        self._sheet_index = None
 
     def __str__(self) -> str:
         return f"Schematic<{self.name}>"
@@ -27,15 +30,16 @@ class Schematic:
             "Protel for Windows - Schematic Capture Binary File Version 5.0" in header
         )
 
-    def read(self):
+    def read(self, path: str):
+        self.name = path.split("/")[-1].upper()
         unparsed_records = []
-        with open(self.path, "rb") as datastream:
+        with open(path, "rb") as datastream:
             ole = olefile.OleFileIO(datastream)
             self.raw_content = ole.openstream("FileHeader").read()
             self.raw_storage = ole.openstream("Storage").read()
             self.raw_additional = ole.openstream("Additional").read()
-            unparsed_records = self.read_records(self.raw_content)
-            unparsed_records += self.read_records(self.raw_additional)
+            unparsed_records = self.read_block(self.raw_content)
+            unparsed_records += self.read_block(self.raw_additional)
             self.files = self.read_storage(self.raw_storage)
 
             directories = set(["".join(dir) for dir in ole.listdir()])
@@ -44,16 +48,37 @@ class Schematic:
                 logging.warn(f"Extra OLE file streams - didn't expect: {diff}")
             logging.info(f"Finished reading in {self.name}")
 
-        for ur in unparsed_records:
-            self.records.append(self.parse_record(ur))
-        # Find all parent / child relationships
-        sheets = [r for r in self.records if isinstance(r, types.SheetRecord)]
-        if len(sheets) > 1:
-            logging.warn("Multiple sheets found!")
-        self.sheet = sheets[0]
+        # Parse record & find all parent / child relationships
+        for i, ur in enumerate(unparsed_records):
+            record = types.Record.parse(ur)
+            record.index = i
+            self.records.append(record)
+
+            if isinstance(record, types.SheetRecord):
+                self.sheet = record
+                self._sheet_index = i + 1
+            if record.ownerindex is None:
+                self.content.append(record)
+            elif record.ownerindex == self._sheet_index:
+                self.sheet.children.append(record)
+            else:
+                self.records[record.ownerindex].children.append(record)
+
         return self
 
-    def read_records(self, data):
+    def write(self):
+        binary = bytearray()
+        # create header
+        for record in self.records:
+            raw_record = record.serialize().encode("latin1")
+            payload_size = len(raw_record).to_bytes(2, "little")
+            binary += payload_size
+            binary += 0  # Padding
+            binary += 0  # Data type
+            binary += raw_record
+            binary += 0  # Null terminator
+
+    def read_block(self, data):
         blocks = []
         streamer = DataStreamer(data)
         while not streamer.eof():
@@ -92,19 +117,6 @@ class Schematic:
             image = zlib.decompress(streamer.read(compressed_size))
             images[filename] = image
         return images
-
-    def parse_record(self, data):
-        record_id = None
-        parameters = {}
-        for field in data.split("|"):
-            if field:
-                (name, value) = field.split("=", 1)
-                if name == "RECORD":
-                    record_id = int(value)
-                parameters[name] = value
-        if not record_id:
-            logging.error(data)
-        return types.RECORD_MAP[record_id](parameters)
 
 
 class DataStreamer:
