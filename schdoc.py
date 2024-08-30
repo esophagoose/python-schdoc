@@ -1,23 +1,121 @@
-import records as types
-import olefile
-import struct
-import zlib
 import logging
-from typing import List
+from typing import Dict, List, Set, Optional
+
+import file_handler
+import records as types
 
 logging.basicConfig(level=logging.INFO)
 
 EXPECTED_DIRECTORIES = {"Storage", "Additional", "FileHeader"}
 
+END_TERMINATION_TYPES = [types.PowerPortRecord, types.JunctionRecord]
+DUAL_END_TERMINATION_TYPES = [types.WireRecord]
 
-class Schematic:
+result = {
+    "VBUS": [
+        "C3.1",
+        "C4.1",
+        "C5.2",
+        "D1.2",
+        "D6.2",
+        "J1.VBUS",
+        "P1.5",
+        "U1A.REGIN",
+        "U1A.VBUS",
+    ],
+    "GND": [
+        "C1.2",
+        "C2.2",
+        "C3.2",
+        "C4.2",
+        "C5.1",
+        "D1.1",
+        "D2.1",
+        "D3.1",
+        "D4.1",
+        "D5.1",
+        "D6.1",
+        "D7.1",
+        "J1.GND" "J1.Shield",
+        "P1.2",
+        "U1A.GND",
+    ],
+    "VDD": ["C1.1", "C2.1", "D7.2", "P1.1", "U1A.VDD"],
+    "UnknownNet<27>": ["D4.2", "P1.4", "U1A.RXD"],
+    "UnknownNet<28>": ["D5.2", "P1.3", "U1A.TXD"],
+    "DATA_N": ["D2.2", "J1.D-", "U1A.D-"],
+    "DATA_P": ["D3.2", "J1.D+", "U1A.D+"],
+}
+
+
+class Net:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.connections: Set[types.Record] = set()
+        self.points: List[List[Dict[str, float]]] = []
+
+    def __repr__(self) -> str:
+        return f"Net<{self.name}:{len(self.connections)}>"
+
+    def merge(self, net: "Net"):
+        self.connections.update(net.connections)
+        self.points.extend(net.points)
+        return self
+
+
+class NetContainer:
+    def __init__(self) -> None:
+        self.nets: Dict[Net] = {}
+
+    def generate_net(self, name: str):
+        self.nets[name] = Net(name)
+        return self.nets[name]
+
+    def rename(self, old_name: str, new_name: str) -> Net:
+        old_net = self.nets.pop(old_name)
+        self.nets.setdefault(new_name, old_net).merge(old_net)
+        self.nets[new_name].name = new_name
+        return self.nets[new_name]
+
+    def merge(self, net_1: Optional[Net], net_2: Optional[Net]) -> Net:
+        if not net_1 and not net_2:
+            raise ValueError("Cannot merge two nets of type: None!")
+        elif not net_1 or not net_2:
+            valid_net = (net_1 or net_2)
+            self.nets.setdefault(valid_net.name, valid_net).merge(valid_net)
+            return self.nets[valid_net.name]
+        elif net_1 == net_2:
+            return self.nets[net_1.name]
+        else:
+            all_nets = (net_1, net_2)
+            nets = [n for n in all_nets if not n.name.startswith("UnknownNet")]
+            nets = nets or [net_1]
+            valid_net = sorted(nets, key=lambda n: n.name)[0]
+            other = all_nets[1 - all_nets.index(valid_net)]
+            return self.rename(other.name, valid_net.name)
+
+
+    def if_valid_merge_else_set(self, optional_net: Net, new_net: Net):
+        # if optional_net:
+        #     print(self.nets.keys())
+        #     self.rename(new_net.name, optional_net.name)
+        #     return self.nets[optional_net.name]
+        # self.nets[new_net.name] = new_net
+        # return self.nets[new_net.name]
+
+        if optional_net:
+            return self.nets[optional_net.name].merge(new_net)
+        self.nets[new_net.name] = new_net
+        return self.nets[new_net.name]
+
+
+class AltiumSchematic:
     def __init__(self):
-        self.records: List[types.Record] = []
-        self.files = {}
         self.name = None
         self.sheet = None
-        self.content = []
-        self._sheet_index = None
+        self.nets = NetContainer()
+        self.records = types.RecordStorage()
+        self.file_handler = None
 
     def __str__(self) -> str:
         return f"Schematic<{self.name}>"
@@ -26,110 +124,84 @@ class Schematic:
         return f"Schematic<{self.name}>"
 
     def check_header(self, header: str) -> bool:
-        return (
-            "Protel for Windows - Schematic Capture Binary File Version 5.0" in header
-        )
+        return "Protel for Windows - Schematic Capture Binary File" in header
 
     def read(self, path: str):
-        self.name = path.split("/")[-1].upper()
-        unparsed_records = []
-        with open(path, "rb") as datastream:
-            ole = olefile.OleFileIO(datastream)
-            self.raw_content = ole.openstream("FileHeader").read()
-            self.raw_storage = ole.openstream("Storage").read()
-            self.raw_additional = ole.openstream("Additional").read()
-            unparsed_records = self.read_block(self.raw_content)
-            unparsed_records += self.read_block(self.raw_additional)
-            self.files = self.read_storage(self.raw_storage)
+        self.file_handler = file_handler.AltiumFileHandler.read(path)
 
-            directories = set(["".join(dir) for dir in ole.listdir()])
-            if directories - EXPECTED_DIRECTORIES:
-                diff = directories - EXPECTED_DIRECTORIES
-                logging.warn(f"Extra OLE file streams - didn't expect: {diff}")
-            logging.info(f"Finished reading in {self.name}")
-
-        # Parse record & find all parent / child relationships
-        for i, ur in enumerate(unparsed_records):
-            record = types.Record.parse(ur)
+        # Parse records
+        for i, unparsed_record in enumerate(self.file_handler.records):
+            record = types.Record.parse(unparsed_record)
+            if not record:
+                continue
             record.index = i
-            self.records.append(record)
+            self.records.add(record)
+        return self.handle_records()
 
-            if isinstance(record, types.SheetRecord):
-                self.sheet = record
-                self._sheet_index = i + 1
-            if record.ownerindex is None:
-                self.content.append(record)
-            elif record.ownerindex == self._sheet_index:
-                self.sheet.children.append(record)
-            else:
-                self.records[record.ownerindex].children.append(record)
+    def handle_records(self):
+        # Find the schematic sheet record
+        sheets = self.records.get_by_type(types.SheetRecord)
+        assert len(sheets) == 1, "There should only be one sheet!"
+        self.sheet = sheets[0]
 
-        return self
-
-    def write(self):
-        binary = bytearray()
-        # create header
+        # Build all parent / child relationships
         for record in self.records:
-            raw_record = record.serialize().encode("latin1")
-            payload_size = len(raw_record).to_bytes(2, "little")
-            binary += payload_size
-            binary += 0  # Padding
-            binary += 0  # Data type
-            binary += raw_record
-            binary += 0  # Null terminator
+            if (
+                record.ownerindex is None and isinstance(record, types.ParameterRecord)
+            ) or record.ownerindex == (self.sheet.index + 1):
+                self.sheet.children.append(record)
+            elif record.ownerindex is not None:
+                self.records[record.ownerindex].add_child(record)
 
-    def read_block(self, data):
-        blocks = []
-        streamer = DataStreamer(data)
-        while not streamer.eof():
-            payload_size = streamer.read_int(2)
-            assert streamer.read_int(1) == 0, "Bad pad in header"
-            assert streamer.read_int(1) == 0, "Bad type in header"
-            payload = streamer.read(payload_size)
-            assert payload[-1] == 0, "Invalid ending byte"
-            blocks.append(payload[:-1].decode("latin1"))
-        if self.check_header(blocks[0]):
-            return blocks[1:]
-        return blocks
+        # Get component list now that reference designators are set
+        self.components = {
+            c.refdes: c for c in self.records.get_by_type(types.ComponentRecord)
+        }
 
-    def read_storage(self, data):
-        streamer = DataStreamer(data)
-        payload_size = streamer.read_int(2)
-        assert streamer.read_int(1) == 0, "Bad pad in header"
-        assert streamer.read_int(1) == 0, "Bad type in header"
-        header = streamer.read(payload_size)
-        if b"|HEADER=Icon storage" not in header or header[-1] != 0:
-            raise ValueError(f"Invalid header: {header}")
+        # Build netlist
+        matches = {}
+        for rtype in END_TERMINATION_TYPES:
+            for record in self.records.get_by_type(rtype):
+                point = record.get_connection_point()
+                matches.setdefault(point, []).append(record)
+        for type in DUAL_END_TERMINATION_TYPES:
+            for record in self.records.get_by_type(type):
+                for point in [record.points[0], record.points[-1]]:
+                    matches.setdefault(point, []).append(record)
+        for component in self.records.get_by_type(types.ComponentRecord):
+            for pin in component.pins.values():
+                point = pin.get_connection_point()
+                matches.setdefault(point, []).append(pin)
 
-        # Read in data
-        images = {}
-        while not streamer.eof():
-            streamer.read_int(2)  # payload size; not used
-            if streamer.read_int(1) == 0:
-                logging.warning("Bad padding found!")
-            if streamer.read_int(1) == 1:
-                logging.warning("Bad type found!")
-            if streamer.read_int(1) == 0xD0:
-                logging.warning("Bad magic value found!")
-            filename_length = streamer.read_int(1)
-            filename = streamer.read(filename_length)
-            compressed_size = streamer.read_int(4)
-            image = zlib.decompress(streamer.read(compressed_size))
-            images[filename] = image
-        return images
+        for i, items in enumerate(matches.values()):
+            net = self.nets.generate_net(f"UnknownNet<{i}>")
+            print(f"\nMADE: UnknownNet<{i}>: {items}")
+            print("="*50)
+            for record in items:
+                print(f"    --> record:{record}  net:{net}  record_net:{getattr(record, "net", "None")}")
+                if isinstance(record, types.PowerPortRecord):
+                    net = self.nets.rename(net.name, record.text)
+                elif isinstance(record, types.PinRecord):
+                    net.connections.add(f"{record.parent.refdes}.{record.name}")
+                elif isinstance(record, types.WireRecord):
+                    net = self.nets.merge(record.net, net)
+                    record.net = net
+                elif isinstance(record, types.JunctionRecord):
+                    for wire in self.records.get_by_type(types.WireRecord):
+                        pt = record.get_connection_point()
+                        if wire.on(pt):
+                            items.append(wire)
+                        #     net = self.nets.rename(wire.net, net)
+                        #     wire.net = net
 
-
-class DataStreamer:
-    def __init__(self, data) -> None:
-        self.data = data
-        self.pos = 0
-
-    def read(self, length) -> bytes:
-        self.pos += length
-        return self.data[self.pos - length : self.pos]
-
-    def read_int(self, length) -> int:
-        return int.from_bytes(self.read(length), "little")
-
-    def eof(self) -> bool:
-        return self.pos + 1 >= len(self.data)
+        for net_label in self.records.get_by_type(types.NetLabelRecord):
+            for wire in self.records.get_by_type(types.WireRecord):
+                if wire.on(net_label.point):
+                    wire.net = self.nets.rename(wire.net.name, net_label.text)
+        for name, net in self.nets.nets.items():
+            if net.connections and len(net.connections) > 1:
+                if result.get(name) == sorted(net.connections):
+                    print(name, "PASSED")
+                else:
+                    print(name, net.name, sorted(net.connections))
+        return self
