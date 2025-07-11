@@ -1,5 +1,13 @@
-from enum import Enum
 import logging
+from dataclasses import dataclass
+from enum import Enum
+from typing import List
+
+
+@dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
 
 
 class Record:
@@ -15,15 +23,22 @@ class Record:
         self.ownerindex = self.get("ownerindex", int)
         self.indexinsheet = self.get("indexinsheet", int)
         self.ownerpartid = self.get("ownerpartid", int)
+        self.currentpartid = self.get("currentpartid", int)
         self.ownerpartdisplaymode = self.get("ownerpartdisplaymode", int)
         self.parent = None
+        self.index = 0
         self.children = []
+        self.visual_records = []
 
     def __str__(self):
         return f"{self.__class__.__name__}<{self.index}>"
 
     def __repr__(self):
         return str(self)
+
+    def add_child(self, record: "Record"):
+        record.parent = self
+        self.children.append(record)
 
     def get(self, name, type=str, default_value=None):
         value = self.parameters.get(name, default_value)
@@ -38,8 +53,9 @@ class Record:
                 if name == "RECORD":
                     record_id = int(value)
                 parameters[name] = value
-        if not record_id:
+        if not record_id or record_id not in RECORD_MAP:
             logging.error(data)
+            return None
         return RECORD_MAP[record_id](parameters)
 
     def serialize(self) -> str:
@@ -57,9 +73,21 @@ class ComponentRecord(Record):
         self.library_reference = self.get("libreference")
         self.design_item_id = self.get("designitemid")
         self.description = self.get("componentdescription", str, "")
-        self.current_part_id = self.get("currentpartid", int)
         self.display_mode = self.get("displaymode", int)
         self.part_count = self.get("partcount", int, 1)
+        self.refdes = "?"
+        self.pins = {}
+
+    def add_child(self, record: Record):
+        record.parent = self
+        if isinstance(record, DesignatorRecord):
+            assert self.refdes == "?", "Double refdes!"
+            self.refdes = record.get_refdes()
+        elif isinstance(record, PinRecord):
+            if self.currentpartid == record.ownerpartid:
+                self.pins[record.designator] = record
+        else:
+            self.children.append(record)
 
 
 class PinRecord(Record):
@@ -81,6 +109,11 @@ class PinRecord(Record):
         angle_vec_table = [[1, 0], [0, 1], [-1, 0], [0, -1]]
         self.angle_vec = angle_vec_table[self.orientation]
         self.name_orientation = self.get("pinname_positionconglomerate", int, 0)
+        self.end_x = self.x + (self.angle_vec[0] * self.length)
+        self.end_y = self.y + (self.angle_vec[1] * self.length)
+
+    def get_connection_point(self):
+        return Point(self.end_x, self.end_y)
 
 
 class IEEESymbolRecord(Record):
@@ -117,12 +150,12 @@ class PolylineRecord(Record):
 
     def __init__(self, record):
         super().__init__(record, self.RECORD_ID)
-        self.points = []
+        self.points: List[Point] = []
         idx = 1
         while self.get(f"x{idx}"):
             x = self.get(f"x{idx}", int)
             y = self.get(f"y{idx}", int)
-            self.points.append([x, y])
+            self.points.append(Point(x, y))
             idx += 1
         self.width = self.get("linewidth", int, 0)
         self.color = Color(self.get("color", int, 0))
@@ -142,7 +175,7 @@ class PolygonRecord(Record):
         while self.get(f"x{idx}"):
             x = self.get(f"x{idx}", int)
             y = self.get(f"y{idx}", int)
-            self.points.append({x: x, y: y})
+            self.points.append(Point(x, y))
             idx += 1
         self.width = self.get("linewidth", int, 0)
         self.line_color = Color(self.get("color", int, 0))
@@ -286,6 +319,9 @@ class PowerPortRecord(Record):
         self.justification = self.get("orientation", int, 0)
         self.is_off_sheet_connector = self.get("iscrosssheetconnector", str, "") == "T"
 
+    def get_connection_point(self):
+        return Point(self.x, self.y)
+
 
 class PortRecord(Record):
     RECORD_ID = 18
@@ -298,7 +334,7 @@ class PortRecord(Record):
         self.width = self.get("width", int)
         self.height = self.get("height", int)
         self.border_color = Color(self.get("color", int, 0))
-        self.fill_color = parse_color(self.get("areacolor") or "16777215")
+        self.fill_color = Color(self.get("areacolor") or "16777215")
         self.color = Color(self.get("textcolor", int, 0))
         self.text = self.get("name") or ""
         self.iotype = self.get("iotype", int, 0)
@@ -325,6 +361,7 @@ class NetLabelRecord(Record):
         super().__init__(record, self.RECORD_ID)
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
+        self.point = Point(self.x, self.y)
         self.color = Color(self.get("color", int, 0))
         self.text = self.get("text", str, "")
         self.orientation = self.get("orientation", int, 0)
@@ -343,7 +380,7 @@ class BusRecord(Record):
         while self.get(f"x{idx}"):
             x = self.get(f"x{idx}", int)
             y = self.get(f"y{idx}", int)
-            self.points.append({x: x, y: y})
+            self.points.append(Point(x, y))
             idx += 1
         self.color = Color(self.get("color", int, 0))
         self.width = 3 * self.get("linewidth", int)
@@ -355,13 +392,25 @@ class WireRecord(Record):
     def __init__(self, record):
         super().__init__(record, self.RECORD_ID)
         self.points = []
+        self.net = None
         idx = 1
         while self.get(f"x{idx}"):
             x = self.get(f"x{idx}", int)
             y = self.get(f"y{idx}", int)
-            self.points.append({x: x, y: y})
+            self.points.append(Point(x, y))
             idx += 1
         self.color = Color(self.get("color", int, 0))
+
+    def on(self, point: Point):
+        if len(self.points) < 2:
+            return False
+        for i in range(0, len(self.points) - 1):
+            p1, p2 = self.points[i : i + 2]
+            valid_x = min(p1.x, p2.x) <= point.x <= max(p1.x, p2.x)
+            valid_y = min(p1.y, p2.y) <= point.y <= max(p1.y, p2.y)
+            if valid_x and valid_y:
+                return True
+        return False
 
 
 class TextFrameRecord(Record):
@@ -395,6 +444,9 @@ class JunctionRecord(Record):
         self.x = self.get("location_x", int)
         self.y = self.get("location_y", int)
         self.color = Color(self.get("color", int, 0))
+
+    def get_connection_point(self):
+        return Point(self.x, self.y)
 
 
 class ImageRecord(Record):
@@ -449,8 +501,8 @@ class SheetRecord(Record):
             self.height = self.get("customy", int)
         else:
             paper_size = self.get("sheetstyle", int, 0)
-            self.width = SHEET_SIZES[paper_size][0]
-            self.height = SHEET_SIZES[paper_size][1]
+            self.width = self.SHEET_SIZES[paper_size][0]
+            self.height = self.SHEET_SIZES[paper_size][1]
 
         f = 1
         self.fonts = {}
@@ -508,14 +560,15 @@ class DesignatorRecord(Record):
         self.owner_display_mode = self.get("ownerpartdisplaymode", int)
 
     def get_refdes(self):
-        if not self.parent:
+        # Return text if parent is only 1 part (docs say partcount = parts + 1)
+        if not self.parent or self.parent.part_count == 2:
             return self.text
 
-        if 0 < self.parent.current_part_id <= 26:
-            letter = chr(parent.current_part_id + ord("A") - 1)
+        if 0 < self.parent.currentpartid <= 26:
+            letter = chr(self.parent.currentpartid + ord("A") - 1)
             return self.text + letter
-        else:
-            return f"{self.text}[{self.parent.current_part_id}]"
+        elif self.parent.currentpartid > 26:
+            return f"{self.text}[{self.parent.currentpartid}]"
         return self.text
 
 
@@ -542,6 +595,9 @@ class ParameterRecord(Record):
         self.font_id = self.get("font_id", int, 1)
         self.owner_display_mode = self.get("ownerpartdisplaymode", int)
 
+    def __repr__(self):
+        return f"Parameter - {self.name}: {self.text}"
+
 
 class WarningSignRecord(Record):
     RECORD_ID = 43
@@ -565,7 +621,7 @@ class ImplementationRecord(Record):
         self.iscurrent = self.get("iscurrent", str, "") == "T"
         self.description = self.get("description")
         self.modelname = self.get("modelname")
-        self.model_type = ModelType(self.get("modeltype"))
+        self.model_type = self.get("modeltype")
 
 
 class ImplementationPinAssociationRecord(Record):
@@ -633,6 +689,26 @@ RECORD_TYPES = [
 RECORD_MAP = {rtype.RECORD_ID: rtype for rtype in RECORD_TYPES}
 
 
+class RecordStorage:
+    def __init__(self) -> None:
+        self._records = []
+
+    def add(self, record: "Record"):
+        self._records.append(record)
+
+    def get_by_type(self, record_type: RECORD_TYPES):
+        return [r for r in self._records if isinstance(r, record_type)]
+
+    def __iter__(self):
+        return iter(self._records)
+
+    def __getitem__(self, index):
+        return self._records[index]
+
+    def __len__(self):
+        return len(self._records)
+
+
 class Color:
     def __init__(self, value):
         if isinstance(value, int):
@@ -670,9 +746,3 @@ class Style(Enum):
     GOST_POWER_GND = 8
     GOST_EARTH = 9
     GOST_BAR = 10
-
-
-class ModelType(Enum):
-    PCBLIB = "PCBLIB"
-    SIM = "SIM"
-    SI = "SI"

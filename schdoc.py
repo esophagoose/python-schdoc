@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Set, Optional
+from typing import Dict, List, Set, Optional, Union
 
 import file_handler
 import records as types
@@ -57,7 +57,16 @@ class Net:
     def __repr__(self) -> str:
         return f"Net<{self.name}:{len(self.connections)}>"
 
+    def add(self, item: types.Record):
+        item.net = self
+        if isinstance(item, types.PinRecord):
+            item = f"{item.parent.refdes}.{item.name}"
+        self.connections.add(item)
+        return self
+
     def merge(self, net: "Net"):
+        if not net:
+            return self
         self.connections.update(net.connections)
         self.points.extend(net.points)
         return self
@@ -93,20 +102,6 @@ class NetContainer:
             valid_net = sorted(nets, key=lambda n: n.name)[0]
             other = all_nets[1 - all_nets.index(valid_net)]
             return self.rename(other.name, valid_net.name)
-
-
-    def if_valid_merge_else_set(self, optional_net: Net, new_net: Net):
-        # if optional_net:
-        #     print(self.nets.keys())
-        #     self.rename(new_net.name, optional_net.name)
-        #     return self.nets[optional_net.name]
-        # self.nets[new_net.name] = new_net
-        # return self.nets[new_net.name]
-
-        if optional_net:
-            return self.nets[optional_net.name].merge(new_net)
-        self.nets[new_net.name] = new_net
-        return self.nets[new_net.name]
 
 
 class AltiumSchematic:
@@ -158,20 +153,38 @@ class AltiumSchematic:
             c.refdes: c for c in self.records.get_by_type(types.ComponentRecord)
         }
 
+        # Connect wires
+        connections = {}
+        for junction in self.records.get_by_type(types.JunctionRecord):
+            point = junction.get_connection_point()
+            connections[point] = []
+            for wire in self.records.get_by_type(types.WireRecord):
+                if wire.on(point):
+                    connections[point].append(list(wire.points))
+                    wire.points = []
+
         # Build netlist
-        matches = {}
+        matches: Dict[str, Set] = {}
         for rtype in END_TERMINATION_TYPES:
             for record in self.records.get_by_type(rtype):
                 point = record.get_connection_point()
-                matches.setdefault(point, []).append(record)
-        for type in DUAL_END_TERMINATION_TYPES:
-            for record in self.records.get_by_type(type):
-                for point in [record.points[0], record.points[-1]]:
-                    matches.setdefault(point, []).append(record)
+                matches.setdefault(point, set()).add(record)
+        for record in self.records.get_by_type(types.WireRecord):
+            if not record.points:
+                continue
+            for point in [record.points[0], record.points[-1]]:
+                matches.setdefault(point, set()).add(record)
+        for wire_list in connections.values():
+            for wire in wire_list:
+                for point in [wire[0], wire[-1]]:
+                matches.setdefault(point, set()).add(record)
+
+
+
         for component in self.records.get_by_type(types.ComponentRecord):
             for pin in component.pins.values():
                 point = pin.get_connection_point()
-                matches.setdefault(point, []).append(pin)
+                matches.setdefault(point, set()).add(pin)
 
         for i, items in enumerate(matches.values()):
             net = self.nets.generate_net(f"UnknownNet<{i}>")
@@ -182,17 +195,15 @@ class AltiumSchematic:
                 if isinstance(record, types.PowerPortRecord):
                     net = self.nets.rename(net.name, record.text)
                 elif isinstance(record, types.PinRecord):
-                    net.connections.add(f"{record.parent.refdes}.{record.name}")
+                    net.add(record)
                 elif isinstance(record, types.WireRecord):
                     net = self.nets.merge(record.net, net)
                     record.net = net
                 elif isinstance(record, types.JunctionRecord):
                     for wire in self.records.get_by_type(types.WireRecord):
                         pt = record.get_connection_point()
-                        if wire.on(pt):
-                            items.append(wire)
-                        #     net = self.nets.rename(wire.net, net)
-                        #     wire.net = net
+                        # if wire.on(pt):
+                        #     net = wire.net = self.nets.merge(wire.net, net)
 
         for net_label in self.records.get_by_type(types.NetLabelRecord):
             for wire in self.records.get_by_type(types.WireRecord):
