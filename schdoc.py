@@ -3,6 +3,7 @@ from typing import Dict, List, Set, Optional, Union
 
 import file_handler
 import records as types
+from pydantic.alias_generators import to_snake
 
 logging.basicConfig(level=logging.INFO)
 
@@ -103,7 +104,6 @@ class NetContainer:
             other = all_nets[1 - all_nets.index(valid_net)]
             return self.rename(other.name, valid_net.name)
 
-
 class AltiumSchematic:
     def __init__(self):
         self.name = None
@@ -125,11 +125,9 @@ class AltiumSchematic:
         self.file_handler = file_handler.AltiumFileHandler.read(path)
 
         # Parse records
-        for i, unparsed_record in enumerate(self.file_handler.records):
-            record = types.Record.parse(unparsed_record)
-            if not record:
-                continue
-            record.index = i
+        for i, record_dict in enumerate(self.file_handler.records):
+            record_dict["index"] = i
+            record = types.RECORD_MAP[record_dict["id"]](**record_dict)
             self.records.add(record)
         return self.handle_records()
 
@@ -142,11 +140,11 @@ class AltiumSchematic:
         # Build all parent / child relationships
         for record in self.records:
             if (
-                record.ownerindex is None and isinstance(record, types.ParameterRecord)
-            ) or record.ownerindex == (self.sheet.index + 1):
+                record.owner_index is None and isinstance(record, types.ParameterRecord)
+            ) or record.owner_index == (self.sheet.index + 1):
                 self.sheet.children.append(record)
-            elif record.ownerindex is not None:
-                self.records[record.ownerindex].add_child(record)
+            elif record.owner_index is not None:
+                self.records[record.owner_index].add_child(record)
 
         # Get component list now that reference designators are set
         self.components = {
@@ -156,7 +154,7 @@ class AltiumSchematic:
         # Connect wires
         connections = {}
         for junction in self.records.get_by_type(types.JunctionRecord):
-            point = junction.get_connection_point()
+            point = types.Point(x=junction.x, y=junction.y)
             connections[point] = []
             for wire in self.records.get_by_type(types.WireRecord):
                 if wire.on(point):
@@ -167,7 +165,7 @@ class AltiumSchematic:
         matches: Dict[str, Set] = {}
         for rtype in END_TERMINATION_TYPES:
             for record in self.records.get_by_type(rtype):
-                point = record.get_connection_point()
+                point = types.Point(x=record.x, y=record.y)
                 matches.setdefault(point, set()).add(record)
         for record in self.records.get_by_type(types.WireRecord):
             if not record.points:
@@ -177,13 +175,13 @@ class AltiumSchematic:
         for wire_list in connections.values():
             for wire in wire_list:
                 for point in [wire[0], wire[-1]]:
-                matches.setdefault(point, set()).add(record)
+                    matches.setdefault(point, set()).add(record)
 
 
 
         for component in self.records.get_by_type(types.ComponentRecord):
             for pin in component.pins.values():
-                point = pin.get_connection_point()
+                point = types.Point(x=pin.x, y=pin.y)
                 matches.setdefault(point, set()).add(pin)
 
         for i, items in enumerate(matches.values()):
@@ -201,7 +199,7 @@ class AltiumSchematic:
                     record.net = net
                 elif isinstance(record, types.JunctionRecord):
                     for wire in self.records.get_by_type(types.WireRecord):
-                        pt = record.get_connection_point()
+                        pt = types.Point(x=wire.x, y=wire.y)
                         # if wire.on(pt):
                         #     net = wire.net = self.nets.merge(wire.net, net)
 
