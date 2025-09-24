@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
+src = ["."]
 dependencies = [
     "pydantic>=2.10.6",
     "olefile>=0.46",

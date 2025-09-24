@@ -1,52 +1,13 @@
 import logging
-from typing import Dict, List, Set, Optional, Union
+from parser.pipeline import altium_ole_handler as file_handler
+from typing import Dict, List, Optional, Set
 
-import file_handler
-import records as types
-from pydantic.alias_generators import to_snake
+import models.records as types
 
 logging.basicConfig(level=logging.INFO)
 
-EXPECTED_DIRECTORIES = {"Storage", "Additional", "FileHeader"}
-
 END_TERMINATION_TYPES = [types.PowerPortRecord, types.JunctionRecord]
 DUAL_END_TERMINATION_TYPES = [types.WireRecord]
-
-result = {
-    "VBUS": [
-        "C3.1",
-        "C4.1",
-        "C5.2",
-        "D1.2",
-        "D6.2",
-        "J1.VBUS",
-        "P1.5",
-        "U1A.REGIN",
-        "U1A.VBUS",
-    ],
-    "GND": [
-        "C1.2",
-        "C2.2",
-        "C3.2",
-        "C4.2",
-        "C5.1",
-        "D1.1",
-        "D2.1",
-        "D3.1",
-        "D4.1",
-        "D5.1",
-        "D6.1",
-        "D7.1",
-        "J1.GND" "J1.Shield",
-        "P1.2",
-        "U1A.GND",
-    ],
-    "VDD": ["C1.1", "C2.1", "D7.2", "P1.1", "U1A.VDD"],
-    "UnknownNet<27>": ["D4.2", "P1.4", "U1A.RXD"],
-    "UnknownNet<28>": ["D5.2", "P1.3", "U1A.TXD"],
-    "DATA_N": ["D2.2", "J1.D-", "U1A.D-"],
-    "DATA_P": ["D3.2", "J1.D+", "U1A.D+"],
-}
 
 
 class Net:
@@ -75,7 +36,7 @@ class Net:
 
 class NetContainer:
     def __init__(self) -> None:
-        self.nets: Dict[Net] = {}
+        self.nets: Dict[str, Net] = {}
 
     def generate_net(self, name: str):
         self.nets[name] = Net(name)
@@ -91,7 +52,7 @@ class NetContainer:
         if not net_1 and not net_2:
             raise ValueError("Cannot merge two nets of type: None!")
         elif not net_1 or not net_2:
-            valid_net = (net_1 or net_2)
+            valid_net = net_1 or net_2
             self.nets.setdefault(valid_net.name, valid_net).merge(valid_net)
             return self.nets[valid_net.name]
         elif net_1 == net_2:
@@ -103,6 +64,7 @@ class NetContainer:
             valid_net = sorted(nets, key=lambda n: n.name)[0]
             other = all_nets[1 - all_nets.index(valid_net)]
             return self.rename(other.name, valid_net.name)
+
 
 class AltiumSchematic:
     def __init__(self):
@@ -129,6 +91,7 @@ class AltiumSchematic:
             record_dict["index"] = i
             record = types.RECORD_MAP[record_dict["id"]](**record_dict)
             self.records.add(record)
+        return self
         return self.handle_records()
 
     def handle_records(self):
@@ -152,7 +115,7 @@ class AltiumSchematic:
         }
 
         # Connect wires
-        connections = {}
+        connections: Dict[types.Point, List[List[types.Point]]] = {}
         for junction in self.records.get_by_type(types.JunctionRecord):
             point = types.Point(x=junction.x, y=junction.y)
             connections[point] = []
@@ -162,7 +125,7 @@ class AltiumSchematic:
                     wire.points = []
 
         # Build netlist
-        matches: Dict[str, Set] = {}
+        matches: Dict[types.Point, Set] = {}
         for rtype in END_TERMINATION_TYPES:
             for record in self.records.get_by_type(rtype):
                 point = types.Point(x=record.x, y=record.y)
@@ -177,8 +140,6 @@ class AltiumSchematic:
                 for point in [wire[0], wire[-1]]:
                     matches.setdefault(point, set()).add(record)
 
-
-
         for component in self.records.get_by_type(types.ComponentRecord):
             for pin in component.pins.values():
                 point = types.Point(x=pin.x, y=pin.y)
@@ -186,10 +147,7 @@ class AltiumSchematic:
 
         for i, items in enumerate(matches.values()):
             net = self.nets.generate_net(f"UnknownNet<{i}>")
-            print(f"\nMADE: UnknownNet<{i}>: {items}")
-            print("="*50)
             for record in items:
-                print(f"    --> record:{record}  net:{net}  record_net:{getattr(record, "net", "None")}")
                 if isinstance(record, types.PowerPortRecord):
                     net = self.nets.rename(net.name, record.text)
                 elif isinstance(record, types.PinRecord):
@@ -199,18 +157,25 @@ class AltiumSchematic:
                     record.net = net
                 elif isinstance(record, types.JunctionRecord):
                     for wire in self.records.get_by_type(types.WireRecord):
-                        pt = types.Point(x=wire.x, y=wire.y)
-                        # if wire.on(pt):
-                        #     net = wire.net = self.nets.merge(wire.net, net)
+                        pt = types.Point(x=record.x, y=record.y)
+                        if wire.on(pt):
+                            net = wire.net = self.nets.merge(wire.net, net)
 
         for net_label in self.records.get_by_type(types.NetLabelRecord):
             for wire in self.records.get_by_type(types.WireRecord):
-                if wire.on(net_label.point):
+                if wire.net and wire.on(net_label.point):
                     wire.net = self.nets.rename(wire.net.name, net_label.text)
-        for name, net in self.nets.nets.items():
-            if net.connections and len(net.connections) > 1:
-                if result.get(name) == sorted(net.connections):
-                    print(name, "PASSED")
-                else:
-                    print(name, net.name, sorted(net.connections))
         return self
+
+
+def build_schematic(parsed_records: List[Dict[str, object]]):
+    schematic = AltiumSchematic()
+    for i, record_dict in enumerate(parsed_records):
+        record_dict["index"] = i
+        record = types.RECORD_MAP[record_dict["id"]](**record_dict)
+        schematic.records.add(record)
+    return schematic.handle_records()
+
+
+if __name__ == "__main__":
+    s = AltiumSchematic().read("./example/USBdevice.SchDoc")

@@ -1,38 +1,11 @@
-import logging
 from enum import Enum
-from typing import List, Dict, Any, Optional, ClassVar, Union, Annotated
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator, BeforeValidator, ConfigDict
+from typing import Annotated, Any, ClassVar, Dict, List, Optional
 
-class Point(BaseModel):
-    x: float
-    y: float
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field,
+                      computed_field, field_validator, model_validator)
 
-class Color:
-    def __init__(self, value):
-        if isinstance(value, int):
-            self._value = value
-        elif isinstance(value, str) and value.startswith("#"):
-            self._value = int.from_bytes(bytes.fromhex(value), byteorder="little")
-        else:
-            raise ValueError(f"Unparsable color: {value}")
+from models.utils import Point, convert_points
 
-    def html(self):
-        return f"#{self._value.to_bytes(3, 'little').hex()}"
-
-    def value(self):
-        if self._value is not None:
-            return self._value
-        return 0
-
-def convert_points(data: Dict[str, Any]) -> Dict[str, Any]:
-    total = int(data["location_count"]) + 1
-    data["points"] = []
-    for i in range(1, total):
-        data["points"].append(Point(x=data[f"x{i}"], y=data[f"y{i}"]))
-        del data[f"x{i}"]
-        del data[f"y{i}"]
-    del data["location_count"]
-    return data
 
 class LineStyle(Enum):
     SOLID = 0
@@ -54,13 +27,14 @@ class Style(Enum):
     GOST_EARTH = 9
     GOST_BAR = 10
 
-class Record(BaseModel):    
+
+class Record(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: int
     index: int
     owner_index: Optional[int] = None
-    index_in_sheet: Optional[int] = None
-    owner_part_id: Optional[int] = None
+    index_in_sheet: Optional[int] = Field(alias="indexinsheet", default=None)
+    owner_part_id: Optional[int] = Field(alias="ownerpartid", default=None)
     current_part_id: Optional[int] = None
     owner_part_display_mode: Optional[int] = None
     parent: Optional["Record"] = None
@@ -68,74 +42,29 @@ class Record(BaseModel):
     # Note: alias spelling error is intentional
     is_not_accessible: bool = Field(alias="is_not_accesible", default=False)
     children: List["Record"] = Field(default_factory=list)
-    # visual_records: List["Record"] = []
-
-    # def __init__(self, parameters, record_id):
-    #     self.id = record_id
-    #     self.index = -1
-    #     self.parameters = {}
-    #     for name, value in parameters.items():
-    #         normalized_name = name.lower().replace("%", "_")
-    #         normalized_name = normalized_name.replace(".", "_").replace("_utf8_", "")
-    #         self.parameters[normalized_name] = value
-
-    #     self.ownerindex = self.get("ownerindex", int)
-    #     self.indexinsheet = self.get("indexinsheet", int)
-    #     self.ownerpartid = self.get("ownerpartid", int)
-    #     self.currentpartid = self.get("currentpartid", int)
-    #     self.ownerpartdisplaymode = self.get("ownerpartdisplaymode", int)
-    #     self.parent = None
-    #     self.index = 0
-    #     self.children = []
-    #     self.visual_records = []
 
     def add_child(self, record: "Record"):
         record.parent = self
         self.children.append(record)
-
-    def get(self, name, type=str, default_value=None):
-        value = self.parameters.get(name, default_value)
-        return type(value) if value else value
-
-    def parse(data: str):
-        record_id = None
-        parameters = {}
-        for field in data.split("|"):
-            if field:
-                (name, value) = field.split("=", 1)
-                if name == "RECORD":
-                    record_id = int(value)
-                parameters[name] = value
-        if not record_id or record_id not in RECORD_MAP:
-            logging.error(data)
-            return None
-        return RECORD_MAP[record_id](parameters)
-
-    def serialize(self) -> str:
-        out = f"|RECORD={self.id}"
-        for key, value in self.parameters.items():
-            out += f"|{key}={value}"
-        return out
 
 
 class ComponentRecord(Record):
     id: ClassVar[int] = 1
     x: int = Field(alias="location_x")
     y: int = Field(alias="location_y")
-    library_reference: Optional[str] = Field(alias="lib_reference", default=None)
+    library_reference: Optional[str] = Field(alias="libreference", default=None)
     design_item_id: Optional[str] = Field(alias="design_item_id", default=None)
     description: str = Field(alias="component_description", default="")
     display_mode: Optional[int] = Field(alias="display_mode_count", default=None)
-    part_count: int
+    part_count: int = Field(alias="partcount")
     refdes: str = "?"
     pins: Dict[str, "PinRecord"] = Field(default_factory=dict)
     orientation: int = Field(alias="orientation", default=0)
-    library_path: str
-    source_library_name: str
-    target_file_name: str
-    area_color: int
+    library_path: str = Field(alias="librarypath")
+    source_library_name: str = Field(alias="sourcelibraryname")
+    target_file_name: str = Field(alias="targetfilename")
+    area_color: int = Field(alias="areacolor")
     color: int
-    all_pin_count: int
 
     def add_child(self, record: "Record"):
         record.parent = self
@@ -153,8 +82,8 @@ class PinRecord(Record):
     id: ClassVar[int] = 2
     x: int = Field(alias="location_x")
     y: int = Field(alias="location_y")
-    length: int = Field(alias="pin_length")
-    pinconglomerate: int = Field(alias="pin_conglomerate")
+    length: int = Field(alias="pinlength")
+    pin_conglomerate: int = Field(alias="pinconglomerate")
     name: str = Field(alias="name", default="")
     designator: str = Field(alias="designator", default="")
     name_orientation: int = Field(alias="pinname_positionconglomerate", default=0)
@@ -219,7 +148,7 @@ class LabelRecord(Record):
     color: int = Field(default=0)
     orientation: Optional[int] = None
     justification: Optional[int] = None
-    font_id: int
+    font_id: int = Field(alias="fontid")
 
 
 class BezierRecord(Record):
@@ -229,14 +158,16 @@ class BezierRecord(Record):
 class PolylineRecord(Record):
     id: ClassVar[int] = 6
     points: List[Point]
-    width: int = Field(alias="line_width", default=0)
+    width: int = Field(alias="linewidth", default=0)
     color: int = Field(default=0)
     start_shape: int = Field(alias="start_line_shape", default=0)
     end_shape: int = Field(alias="end_line_shape", default=0)
     shape_size: int = Field(alias="line_shape_size", default=0)
-    line_style: Annotated[LineStyle, BeforeValidator(lambda v: int(v))] = Field(default=LineStyle.SOLID)
+    line_style: Annotated[LineStyle, BeforeValidator(lambda v: int(v))] = Field(
+        default=LineStyle.SOLID
+    )
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def convert_points(cls, data):
         return convert_points(data)
@@ -245,11 +176,11 @@ class PolylineRecord(Record):
 class PolygonRecord(Record):
     id: ClassVar[int] = 7
     points: List[Point]
-    width: int = Field(alias="line_width", default=0)
+    width: int = Field(alias="linewidth", default=0)
     line_color: int = Field(alias="color", default=0)
     fill_color: int = Field(alias="area_color", default=0)
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def convert_points(cls, data):
         return convert_points(data)
@@ -261,10 +192,10 @@ class EllipseRecord(Record):
     y: float = Field(alias="location_y")
     radius_x: float = Field(alias="radius")
     radius_y: Optional[float] = Field(alias="secondary_radius", default=None)
-    width: int = Field(alias="line_width", default=1)
+    width: int = Field(alias="linewidth", default=1)
     line_color: int = Field(alias="color", default=0)
     fill_color: int = Field(alias="area_color", default=0)
-    filled: bool = Field(alias="is_solid")
+    filled: bool = Field(alias="issolid")
     transparent: bool
 
 
@@ -284,7 +215,7 @@ class EllipticalArcRecord(Record):
     secondary_radius: float = Field(alias="secondaryradius")
     start_angle: float
     end_angle: float
-    width: int = Field(alias="line_width", default=1)
+    width: int = Field(alias="linewidth", default=1)
     color: int = Field(default=0)
 
 
@@ -305,7 +236,7 @@ class LineRecord(Record):
     x2: float = Field(alias="corner_x")
     y1: float = Field(alias="corner_y")
     y2: float = Field(alias="location_y")
-    width: int = Field(alias="line_width", default=1)
+    width: int = Field(alias="linewidth", default=1)
     color: int = Field(default=0)
 
 
@@ -318,7 +249,7 @@ class RectangleRecord(Record):
     line_color: int = Field(alias="color", default=0)
     fill_color: int = Field(alias="area_color", default=0)
     owner_display_mode: int = Field(alias="ownerpartdisplaymode", default=0)
-    filled: bool = Field(alias="is_solid")
+    filled: bool = Field(alias="issolid")
     transparent: bool = Field(default=False)
 
 
@@ -346,14 +277,13 @@ class SheetEntryRecord(Record):
     type: str = Field(alias="arrowkind")
 
 
-
 class PowerPortRecord(Record):
     id: ClassVar[int] = 17
     x: int = Field(alias="location_x")
     y: int = Field(alias="location_y")
     color: int = Field(default=0)
     show_text: bool = Field(alias="show_net_name", default=False)
-    font_id: int 
+    font_id: int = Field(alias="fontid", default=1)
     text: str = Field(alias="text", default="")
     style: Annotated[Style, BeforeValidator(lambda v: int(v))]
     justification: int = Field(alias="orientation", default=0)
@@ -373,7 +303,7 @@ class PortRecord(Record):
     iotype: int = Field(alias="iotype", default=0)
     orientation: int = Field(default=0)
 
-    @field_validator('orientation')
+    @field_validator("orientation")
     @classmethod
     def set_orientation(cls, v, info):
         # Would need access to "style" field and bit shifting logic
@@ -399,8 +329,12 @@ class NetLabelRecord(Record):
     text: str = Field(alias="text", default="")
     orientation: int = Field(alias="orientation", default=0)
     justification: int = Field(alias="justification", default=0)
-    font_id: int = Field(alias="font_id", default=1)
+    font_id: int = Field(alias="fontid")
 
+    @computed_field
+    @property
+    def point(self) -> Point:
+        return Point(x=self.x, y=self.y)
 
 
 class BusRecord(Record):
@@ -415,13 +349,27 @@ class WireRecord(Record):
     points: List[Point]
     net: Optional[Any] = None
     color: int = Field(default=0)
-    width: int = Field(alias="line_width")
+    width: int = Field(alias="linewidth")
 
-    @model_validator(mode='before')
+    @model_validator(mode="before")
     @classmethod
     def convert_points(cls, data):
         return convert_points(data)
 
+    def on(self, point: Point) -> bool:
+        if not self.points:
+            return False
+        # Check if point lies on any axis-aligned segment in the wire polyline
+        for i in range(len(self.points) - 1):
+            p1 = self.points[i]
+            p2 = self.points[i + 1]
+            if p1.x == p2.x:  # vertical
+                if point.x == p1.x and min(p1.y, p2.y) <= point.y <= max(p1.y, p2.y):
+                    return True
+            elif p1.y == p2.y:  # horizontal
+                if point.y == p1.y and min(p1.x, p2.x) <= point.x <= max(p1.x, p2.x):
+                    return True
+        return False
 
 
 class TextFrameRecord(Record):
@@ -452,10 +400,10 @@ class JunctionRecord(Record):
 
 class ImageRecord(Record):
     id: ClassVar[int] = 30
-    x: float = Field(alias="location_x")
-    y: float = Field(alias="location_y")
-    corner_x: float = Field(alias="corner_x")
-    corner_y: float = Field(alias="corner_y")
+    left: int = Field(alias="location_x")
+    bottom: int = Field(alias="location_y")
+    right: int = Field(alias="corner_x")
+    top: int = Field(alias="corner_y")
     keep_aspect: bool = Field(default=False)
     embedded: bool = Field(alias="embedimage", default=False)
     filename: str = Field(alias="file_name")
@@ -552,7 +500,7 @@ class DesignatorRecord(Record):
     text: str = Field(alias="text", default="")
     mirrored: bool = Field(alias="is_mirrored", default=False)
     orientation: int = Field(alias="orientation", default=0)
-    font_id: int = Field(alias="font_id", default=1)
+    font_id: int = Field(alias="fontid")
 
     @computed_field
     @property
@@ -580,10 +528,10 @@ class ParameterRecord(Record):
     color: int = Field(default=0)
     name: str = Field(alias="name", default="")
     text: str = Field(alias="text", default="")
-    hidden: bool = Field(alias="is_hidden", default=False)
-    mirrored: bool = Field(alias="is_mirrored", default=False)
+    hidden: bool = Field(alias="ishidden", default=False)
+    mirrored: bool = Field(alias="ismirrored", default=False)
     orientation: int = Field(alias="orientation", default=0)
-    font_id: int = Field(alias="font_id", default=1)
+    font_id: int = Field(alias="fontid")
     read_only: bool = Field(alias="read_only_state", default=False)
 
 
@@ -603,8 +551,8 @@ class ImplementationRecord(Record):
     id: ClassVar[int] = 45
     current: bool = Field(alias="is_current", default=False)
     description: Optional[str] = None
-    model_name: str
-    model_type: str
+    model_name: str = Field(alias="modelname")
+    model_type: str = Field(alias="modeltype")
 
 
 class ImplementationPinAssociationRecord(Record):
@@ -618,6 +566,54 @@ class ImplementationPinRecord(Record):
 
 class ImplementationParameterListRecord(Record):
     id: ClassVar[int] = 48
+
+
+class HarnessConnectorRecord(Record):
+    id: ClassVar[int] = 215
+    x: int = Field(alias="location_x")
+    y: int = Field(alias="location_y")
+    width: int = Field(alias="xsize")
+    height: int = Field(alias="ysize")
+    line_width: int = Field(alias="linewidth", default=1)
+    color: int = Field(default=0)
+    area_color: int = Field(alias="areacolor", default=0)
+    primary_connection_position: int = Field(alias="primaryconnectionposition")
+    harness_connector_side: int = Field(alias="harnessconnectorside")
+
+
+class HarnessEntryRecord(Record):
+    id: ClassVar[int] = 216
+    distance_from_top: int = Field(alias="distancefromtop", default=1)
+    color: int = Field(default=7354880)
+    area_color: int = Field(alias="areacolor", default=8454143)
+    text_color: int = Field(alias="textcolor", default=7354880)
+    font_id: int = Field(alias="textfontid", default=1)
+    text_style: str = Field(alias="textstyle")
+    name: str = Field(alias="name")
+
+
+class HarnessTypeRecord(Record):
+    id: ClassVar[int] = 217
+    owner_index_additional_list: bool = Field(
+        alias="ownerindexadditionallist", default=False
+    )
+    x: int = Field(alias="location_x")
+    y: int = Field(alias="location_y")
+    color: int = Field(default=0)
+    font_id: int = Field(alias="fontid", default=1)
+    text: str = Field(alias="text", default="")
+
+
+class SignalHarnessRecord(Record):
+    id: ClassVar[int] = 218
+    line_width: int = Field(alias="linewidth", default=1)
+    color: int = Field(default=0)
+    points: List[Point]
+
+    @model_validator(mode="before")
+    @classmethod
+    def convert_points(cls, data):
+        return convert_points(data)
 
 
 RECORD_TYPES = [
@@ -658,6 +654,10 @@ RECORD_TYPES = [
     ImplementationPinAssociationRecord,
     ImplementationPinRecord,
     ImplementationParameterListRecord,
+    HarnessConnectorRecord,
+    HarnessEntryRecord,
+    HarnessTypeRecord,
+    SignalHarnessRecord,
 ]
 
 RECORD_MAP = {rtype.id: rtype for rtype in RECORD_TYPES}
@@ -681,5 +681,3 @@ class RecordStorage:
 
     def __len__(self):
         return len(self._records)
-
-

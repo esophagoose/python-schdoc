@@ -1,7 +1,8 @@
 from typing import List, Set
 
-import records as types
 import schdoc
+
+import models.records as types
 
 # s = schdoc.SchDoc().read("./example/USBDevice.SchDoc")
 s = schdoc.AltiumSchematic().read("./USBUART-001-RevA/USBUART-001.SchDoc")

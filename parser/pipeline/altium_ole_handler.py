@@ -1,55 +1,12 @@
 import logging
-from typing import Any, Dict, Tuple
 import zlib
+from parser.pipeline.record_parser import parse as parse_record
 
 import olefile
 
-from pydantic import alias_generators
 logging.basicConfig(level=logging.INFO)
 
 EXPECTED_DIRECTORIES = {"Storage", "Additional", "FileHeader"}
-
-FRAC_SCALAR = 10_000
-
-
-def handle_utf8_entries(key, value, records) -> bool:
-    removed = False
-    utf8_key = key.split("%utf8%")
-    if len(utf8_key) > 1:
-        utf8_value = value.encode('cp1252').decode('utf8')
-        records[utf8_key[1]] = utf8_value
-        removed = True
-    return removed
-
-def handle_fractional_entries(key, value, records) -> bool:
-    removed = False
-    frac_key = key.split("_frac")
-    if len(frac_key) > 1:
-        frac_value = int(value) / FRAC_SCALAR
-        records[frac_key[0]] = float(records[frac_key[0]]) + frac_value
-        removed = True
-    return removed
-
-def _parse_record(record: str) -> Tuple[int, Dict[str, Any]]:
-    record_dict = {}
-    removed_keys = ["record"]
-    record = record[1:] if record.startswith("|") else record
-    for param in record.strip().split("|"):
-        if not param:
-            continue
-        key, value = param.split("=", 1)
-        key = alias_generators.to_snake(key).replace(".", "_")
-        record_dict[key] = value
-    for key, value in record_dict.items():
-        if any([
-            handle_utf8_entries(key, value, record_dict),
-            handle_fractional_entries(key, value, record_dict),
-        ]):
-            removed_keys.append(key)
-    record_dict["id"] = int(record_dict["record"])
-    for key in removed_keys:
-        del record_dict[key]
-    return record_dict
 
 
 class AltiumFileHandler:
@@ -79,7 +36,7 @@ class AltiumFileHandler:
             records = self.read_block(self.content)
             records += self.read_block(self.additional)
             self.files = self.read_storage(self.storage)
-            self.records = [_parse_record(r) for r in records]
+            self.records = [parse_record(r) for r in records]
 
             directories = set(["".join(dir) for dir in ole.listdir()])
             if directories - EXPECTED_DIRECTORIES:
@@ -109,7 +66,7 @@ class AltiumFileHandler:
             assert streamer.read_int(1) == 0, "Bad type in header"
             payload = streamer.read(payload_size)
             assert payload[-1] == 0, "Invalid ending byte"
-            blocks.append(payload[:-1].decode('cp1252'))
+            blocks.append(payload[:-1].decode("cp1252"))
         if self.check_header(blocks[0]):
             return blocks[1:]
         return blocks
