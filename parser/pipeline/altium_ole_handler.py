@@ -1,59 +1,63 @@
-import records as types
-import olefile
-import struct
-import zlib
 import logging
+import zlib
+from parser.pipeline.record_parser import parse as parse_record
+
+import olefile
 
 logging.basicConfig(level=logging.INFO)
 
 EXPECTED_DIRECTORIES = {"Storage", "Additional", "FileHeader"}
 
 
-class Schematic:
-    def __init__(self, path: str):
-        self.path = path
+class AltiumFileHandler:
+    def __init__(self):
+        self.name = None
+        self.sheet = None
+        self.content = None
+        self.storage = None
+        self.additional = None
         self.records = []
         self.files = {}
-        self.name = path.split("/")[-1].upper()
-
-    def __str__(self) -> str:
-        return f"Schematic<{self.name}>"
-
-    def __repr__(self) -> str:
-        return f"Schematic<{self.name}>"
 
     def check_header(self, header: str) -> bool:
-        return (
-            "Protel for Windows - Schematic Capture Binary File Version 5.0" in header
-        )
+        return "Protel for Windows - Schematic Capture Binary File" in header
 
-    def read(self):
-        unparsed_records = []
-        with open(self.path, "rb") as datastream:
+    @classmethod
+    def read(cls, path: str):
+        return cls()._read_schdoc(path)
+
+    def _read_schdoc(self, path):
+        self.name = path.split("/")[-1].upper()
+        with open(path, "rb") as datastream:
             ole = olefile.OleFileIO(datastream)
-            self.raw_content = ole.openstream("FileHeader").read()
-            self.raw_storage = ole.openstream("Storage").read()
-            self.raw_additional = ole.openstream("Additional").read()
-            unparsed_records = self.read_records(self.raw_content)
-            unparsed_records += self.read_records(self.raw_additional)
-            self.files = self.read_storage(self.raw_storage)
+            self.content = ole.openstream("FileHeader").read()
+            self.storage = ole.openstream("Storage").read()
+            self.additional = ole.openstream("Additional").read()
+            records = self.read_block(self.content)
+            records += self.read_block(self.additional)
+            self.files = self.read_storage(self.storage)
+            self.records = [parse_record(r) for r in records]
 
             directories = set(["".join(dir) for dir in ole.listdir()])
             if directories - EXPECTED_DIRECTORIES:
                 diff = directories - EXPECTED_DIRECTORIES
                 logging.warn(f"Extra OLE file streams - didn't expect: {diff}")
             logging.info(f"Finished reading in {self.name}")
-
-        for ur in unparsed_records:
-            self.records.append(self.parse_record(ur))
-        # Find all parent / child relationships
-        sheets = [r for r in self.records if isinstance(r, types.SheetRecord)]
-        if len(sheets) > 1:
-            logging.warn("Multiple sheets found!")
-        self.sheet = sheets[0]
         return self
 
-    def read_records(self, data):
+    def write(self):
+        binary = bytearray()
+        # create header
+        for record in self.records:
+            raw_record = record.serialize().encode("cp1252")
+            payload_size = len(raw_record).to_bytes(2, "little")
+            binary += payload_size
+            binary += 0  # Padding
+            binary += 0  # Data type
+            binary += raw_record
+            binary += 0  # Null terminator
+
+    def read_block(self, data):
         blocks = []
         streamer = DataStreamer(data)
         while not streamer.eof():
@@ -62,7 +66,7 @@ class Schematic:
             assert streamer.read_int(1) == 0, "Bad type in header"
             payload = streamer.read(payload_size)
             assert payload[-1] == 0, "Invalid ending byte"
-            blocks.append(payload[:-1].decode("latin1"))
+            blocks.append(payload[:-1].decode("cp1252"))
         if self.check_header(blocks[0]):
             return blocks[1:]
         return blocks
@@ -92,19 +96,6 @@ class Schematic:
             image = zlib.decompress(streamer.read(compressed_size))
             images[filename] = image
         return images
-
-    def parse_record(self, data):
-        record_id = None
-        parameters = {}
-        for field in data.split("|"):
-            if field:
-                (name, value) = field.split("=", 1)
-                if name == "RECORD":
-                    record_id = int(value)
-                parameters[name] = value
-        if not record_id:
-            logging.error(data)
-        return types.RECORD_MAP[record_id](parameters)
 
 
 class DataStreamer:
