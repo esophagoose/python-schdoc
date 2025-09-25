@@ -16,7 +16,7 @@ def _split_data_and_convert_to_snake(data: str) -> Dict[str, Any]:
         if not param:
             continue
         key, value = param.split("=", 1)
-        key = alias_generators.to_snake(key).replace(".", "_")
+        key = key.lower().replace(".", "_")
         record_dict[key] = value
     return record_dict
 

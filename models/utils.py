@@ -31,11 +31,12 @@ class Color:
 
 
 def convert_points(data: Dict[str, Any]) -> Dict[str, Any]:
-    total = int(data["locationcount"]) + 1
+    key = "location_count" if "location_count" in data else "locationcount"
+    total = int(data[key]) + 1
     data["points"] = []
     for i in range(1, total):
         data["points"].append(Point(x=data[f"x{i}"], y=data[f"y{i}"]))
         del data[f"x{i}"]
         del data[f"y{i}"]
-    del data["locationcount"]
+    del data[key]
     return data

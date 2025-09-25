@@ -29,7 +29,7 @@ class Style(Enum):
 
 
 class Record(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
     id: int
     index: int
     owner_index: Optional[int] = None
@@ -50,21 +50,27 @@ class Record(BaseModel):
 
 class ComponentRecord(Record):
     id: ClassVar[int] = 1
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     library_reference: Optional[str] = Field(alias="libreference", default=None)
-    design_item_id: Optional[str] = Field(alias="design_item_id", default=None)
-    description: str = Field(alias="component_description", default="")
-    display_mode: Optional[int] = Field(alias="display_mode_count", default=None)
+    design_item_id: Optional[str] = Field(alias="designitemid", default=None)
+    description: str = Field(alias="componentdescription", default="")
+    display_mode_count: Optional[int] = Field(alias="displaymodecount", default=None)
     part_count: int = Field(alias="partcount")
     refdes: str = "?"
     pins: Dict[str, "PinRecord"] = Field(default_factory=dict)
     orientation: int = Field(alias="orientation", default=0)
-    library_path: str = Field(alias="librarypath")
     source_library_name: str = Field(alias="sourcelibraryname")
     target_file_name: str = Field(alias="targetfilename")
     area_color: int = Field(alias="areacolor")
     color: int
+    part_id_locked: bool = Field(alias="partidlocked", default=False)
+    vault_guid: Optional[str] = Field(alias="vaultguid", default=None)
+    item_guid: Optional[str] = Field(alias="itemguid", default=None)
+    revision_guid: Optional[str] = Field(alias="revisionguid", default=None)
+    symbol_vault_guid: Optional[str] = Field(alias="symbolvaultguid", default=None)
+    symbol_item_guid: Optional[str] = Field(alias="symbolitemguid", default=None)
+    symbol_revision_guid: Optional[str] = Field(alias="symbolrevisionguid", default=None)
 
     def add_child(self, record: "Record"):
         record.parent = self
@@ -80,9 +86,9 @@ class ComponentRecord(Record):
 
 class PinRecord(Record):
     id: ClassVar[int] = 2
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
-    length: int = Field(alias="pinlength")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y", default=0)
+    length: float = Field(alias="pinlength")
     pin_conglomerate: int = Field(alias="pinconglomerate")
     name: str = Field(alias="name", default="")
     designator: str = Field(alias="designator", default="")
@@ -141,14 +147,14 @@ class IEEESymbolRecord(Record):
 
 class LabelRecord(Record):
     id: ClassVar[int] = 4
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     text: str = Field(alias="text", default="")
     hidden: bool = Field(alias="is_hidden", default=False)
     color: int = Field(default=0)
     orientation: Optional[int] = None
     justification: Optional[int] = None
-    font_id: int = Field(alias="fontid")
+    font_id: int = Field(alias="fontid", default=1)
 
 
 class BezierRecord(Record):
@@ -195,8 +201,8 @@ class EllipseRecord(Record):
     width: int = Field(alias="linewidth", default=1)
     line_color: int = Field(alias="color", default=0)
     fill_color: int = Field(alias="area_color", default=0)
-    filled: bool = Field(alias="issolid")
-    transparent: bool
+    filled: bool = Field(alias="issolid", default=True)
+    transparent: bool = False
 
 
 class PiechartRecord(Record):
@@ -213,8 +219,8 @@ class EllipticalArcRecord(Record):
     y: float = Field(alias="location_y")
     radius: float = Field(alias="radius")
     secondary_radius: float = Field(alias="secondaryradius")
-    start_angle: float
-    end_angle: float
+    start_angle: float = Field(alias="startangle")
+    end_angle: float = Field(alias="endangle")
     width: int = Field(alias="linewidth", default=1)
     color: int = Field(default=0)
 
@@ -249,14 +255,14 @@ class RectangleRecord(Record):
     line_color: int = Field(alias="color", default=0)
     fill_color: int = Field(alias="area_color", default=0)
     owner_display_mode: int = Field(alias="ownerpartdisplaymode", default=0)
-    filled: bool = Field(alias="issolid")
+    filled: bool = Field(alias="issolid", default=True)
     transparent: bool = Field(default=False)
 
 
 class SheetSymbolRecord(Record):
     id: ClassVar[int] = 15
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     width: int = Field(alias="xsize")
     height: int = Field(alias="ysize")
     fill_color: int = Field(default=0)
@@ -265,22 +271,23 @@ class SheetSymbolRecord(Record):
 
 class SheetEntryRecord(Record):
     id: ClassVar[int] = 16
-    from_top: int = Field(default=0)
-    iotype: int = Field(alias="iotype")
+    name: str = Field(alias="name")
+    distance_from_top: int = Field(alias="distancefromtop")
     font_id: int = Field(alias="textfontid")
     side: int = Field(alias="side", default=0)
-    style: int = Field(alias="style")
+    text_style: str = Field(alias="textstyle")
     color: int = Field(default=0)
-    text_color: int = Field(default=0)
-    fill_color: int = Field(default=0)
-    name: str = Field(alias="name")
-    type: str = Field(alias="arrowkind")
-
+    text_color: int = Field(alias="textcolor", default=0)
+    fill_color: int = Field(alias="areacolor", default=0)
+    harness_type: Optional[str] = Field(alias="harnesstype", default=None)
+    arrow_kind: str = Field(alias="arrowkind")
+    iotype: Optional[int] = Field(default=None)
+    style: Optional[int] = Field(default=None)
 
 class PowerPortRecord(Record):
     id: ClassVar[int] = 17
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
     show_text: bool = Field(alias="show_net_name", default=False)
     font_id: int = Field(alias="fontid", default=1)
@@ -292,8 +299,8 @@ class PowerPortRecord(Record):
 
 class PortRecord(Record):
     id: ClassVar[int] = 18
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     width: int = Field(alias="width")
     height: int = Field(alias="height")
     border_color: int = Field(default=0)
@@ -312,24 +319,24 @@ class PortRecord(Record):
 
 class NoERCRecord(Record):
     id: ClassVar[int] = 22
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
     orientation: int = Field(alias="orientation", default=0)
     symbol: str = Field(alias="symbol")
-    active: bool = Field(alias="is_active")
-    suppress_all: bool
+    active: bool = Field(alias="isactive")
+    suppress_all: bool = Field(alias="suppressall")
 
 
 class NetLabelRecord(Record):
     id: ClassVar[int] = 25
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
     text: str = Field(alias="text", default="")
     orientation: int = Field(alias="orientation", default=0)
     justification: int = Field(alias="justification", default=0)
-    font_id: int = Field(alias="fontid")
+    font_id: int = Field(alias="fontid", default=1)
 
     @computed_field
     @property
@@ -374,10 +381,10 @@ class WireRecord(Record):
 
 class TextFrameRecord(Record):
     id: ClassVar[int] = 28
-    left: int = Field(alias="location_x")
-    bottom: int = Field(alias="location_y")
-    right: int = Field(alias="corner_x")
-    top: int = Field(alias="corner_y")
+    left: float = Field(alias="location_x")
+    bottom: float = Field(alias="location_y")
+    right: float = Field(alias="corner_x")
+    top: float = Field(alias="corner_y")
     border_color: int = Field(default=0)
     text_color: int = Field(alias="textcolor", default_factory=lambda: int(0))
     fill_color: int = Field(alias="areacolor", default=16777215)
@@ -393,17 +400,17 @@ class TextFrameRecord(Record):
 
 class JunctionRecord(Record):
     id: ClassVar[int] = 29
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
 
 
 class ImageRecord(Record):
     id: ClassVar[int] = 30
-    left: int = Field(alias="location_x")
-    bottom: int = Field(alias="location_y")
-    right: int = Field(alias="corner_x")
-    top: int = Field(alias="corner_y")
+    left: float = Field(alias="location_x")
+    bottom: float = Field(alias="location_y")
+    right: float = Field(alias="corner_x")
+    top: float = Field(alias="corner_y")
     keep_aspect: bool = Field(default=False)
     embedded: bool = Field(alias="embedimage", default=False)
     filename: str = Field(alias="file_name")
@@ -473,8 +480,8 @@ class SheetRecord(Record):
 
 class SheetNameRecord(Record):
     id: ClassVar[int] = 32
-    x: int = Field(alias="location_x", default=0)
-    y: int = Field(alias="location_y", default=0)
+    x: float = Field(alias="location_x", default=0)
+    y: float = Field(alias="location_y", default=0)
     color: int = Field(default=0)
     text: str = Field(alias="text", default="")
     font_id: int = Field(alias="fontid", default=1)
@@ -482,8 +489,8 @@ class SheetNameRecord(Record):
 
 class SheetFilenameRecord(Record):
     id: ClassVar[int] = 33
-    x: int = Field(alias="location_x", default=0)
-    y: int = Field(alias="location_y", default=0)
+    x: float = Field(alias="location_x", default=0)
+    y: float = Field(alias="location_y", default=0)
     color: int = Field(default=0)
     text: str = Field(alias="text", default="")
     font_id: int = Field(alias="fontid", default=1)
@@ -491,8 +498,8 @@ class SheetFilenameRecord(Record):
 
 class DesignatorRecord(Record):
     id: ClassVar[int] = 34
-    x: int = Field(alias="location_x", default=0)
-    y: int = Field(alias="location_y", default=0)
+    x: float = Field(alias="location_x", default=0)
+    y: float = Field(alias="location_y", default=0)
     name: str
     read_only: bool = Field(alias="read_only_state", default=False)
     color: int = Field(default=0)
@@ -517,14 +524,24 @@ class DesignatorRecord(Record):
         return self.text.strip()
 
 
+class BusEntryRecord(Record):
+    id: ClassVar[int] = 37
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
+    corner_x: float = Field(alias="corner_x")
+    corner_y: float = Field(alias="corner_y")
+    width: int = Field(alias="linewidth", default=1)
+    color: int = Field(default=0)
+
+
 class TemplateFileRecord(Record):
     id: ClassVar[int] = 39
 
 
 class ParameterRecord(Record):
     id: ClassVar[int] = 41
-    x: int = Field(alias="location_x", default=0)
-    y: int = Field(alias="location_y", default=0)
+    x: float = Field(alias="location_x", default=0)
+    y: float = Field(alias="location_y", default=0)
     color: int = Field(default=0)
     name: str = Field(alias="name", default="")
     text: str = Field(alias="text", default="")
@@ -537,8 +554,8 @@ class ParameterRecord(Record):
 
 class WarningSignRecord(Record):
     id: ClassVar[int] = 43
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
     name: str
 
@@ -570,15 +587,15 @@ class ImplementationParameterListRecord(Record):
 
 class HarnessConnectorRecord(Record):
     id: ClassVar[int] = 215
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     width: int = Field(alias="xsize")
     height: int = Field(alias="ysize")
     line_width: int = Field(alias="linewidth", default=1)
     color: int = Field(default=0)
     area_color: int = Field(alias="areacolor", default=0)
     primary_connection_position: int = Field(alias="primaryconnectionposition")
-    harness_connector_side: int = Field(alias="harnessconnectorside")
+    harness_connector_side: int = Field(alias="harnessconnectorside", default=0)
 
 
 class HarnessEntryRecord(Record):
@@ -597,8 +614,8 @@ class HarnessTypeRecord(Record):
     owner_index_additional_list: bool = Field(
         alias="ownerindexadditionallist", default=False
     )
-    x: int = Field(alias="location_x")
-    y: int = Field(alias="location_y")
+    x: float = Field(alias="location_x")
+    y: float = Field(alias="location_y")
     color: int = Field(default=0)
     font_id: int = Field(alias="fontid", default=1)
     text: str = Field(alias="text", default="")
@@ -646,6 +663,7 @@ RECORD_TYPES = [
     SheetNameRecord,
     SheetFilenameRecord,
     DesignatorRecord,
+    BusEntryRecord,
     TemplateFileRecord,
     ParameterRecord,
     WarningSignRecord,
